@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BKalendar Exam - Đồng Bộ Lịch Thi Tự Động</title>
+    <script src="https://accounts.google.com/gsi/client" async defer onload="gsiInit()"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 650px; margin: 40px auto; padding: 25px; line-height: 1.6; color: #333; background-color: #fafafa; }
+        h2 { color: #007bff; text-align: center; margin-bottom: 5px; }
+        .subtitle { text-align: center; color: #666; font-style: italic; margin-bottom: 25px; }
+        .instruction { background-color: #e9f5ff; padding: 15px; border-left: 4px solid #007bff; margin-bottom: 20px; border-radius: 0 4px 4px 0; font-size: 14px; }
+        textarea { width: 100%; height: 180px; margin-bottom: 20px; padding: 12px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; resize: vertical; font-family: monospace; }
+        .filter-group { margin-bottom: 20px; display: flex; align-items: center; gap: 10px; font-weight: bold; }
+        select { padding: 10px; border-radius: 6px; border: 1px solid #ddd; font-family: inherit; font-size: 14px; outline: none; cursor: pointer; }
+        .btn-group { display: flex; gap: 15px; margin-bottom: 20px; }
+        button { flex: 1; padding: 12px 20px; font-size: 15px; font-weight: bold; cursor: pointer; border-radius: 6px; border: none; transition: background 0.2s; }
+        #authBtn { background-color: #4285F4; color: white; }
+        #authBtn:hover { background-color: #357ae8; }
+        #syncBtn { background-color: #28a745; color: white; }
+        #syncBtn:hover { background-color: #218838; }
+        button:disabled { background-color: #cccccc !important; cursor: not-allowed; color: #666666; }
+        #status { background-color: #222; color: #fff; padding: 15px; border-radius: 6px; font-family: monospace; font-size: 13px; max-height: 200px; overflow-y: auto; display: none; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+
+    <h2>BK alendar Exam 🗓️</h2>
+    <div class="subtitle">Vì bạn xứng đáng có một mùa thi thảnh thơi 🌹</div>
+    
+    <div class="instruction">
+        <strong>Cách dùng cực nhanh:</strong><br>
+        1. Nhấp <b>Kết nối Google</b> để cấp quyền ứng dụng.<br>
+        2. Vào trang MyBK Lịch thi, bấm <code>Ctrl + A</code> rồi <code>Ctrl + C</code>.<br>
+        3. Dán (<code>Ctrl + V</code>) vào khung bên dưới và bấm <b>Đồng bộ thẳng lên Calendar</b>.
+    </div>
+
+    <textarea id="rawText" placeholder="Dán toàn bộ nội dung trang lịch thi MyBK vào đây..."></textarea>
+    
+    <div class="filter-group">
+        <label for="examTypeFilter">Chọn loại lịch thi:</label>
+        <select id="examTypeFilter">
+            <option value="all">Tất cả (Giữa kỳ & Cuối kỳ)</option>
+            <option value="giữa kỳ">Chỉ Giữa kỳ</option>
+            <option value="cuối kỳ">Chỉ Cuối kỳ</option>
+        </select>
+    </div>
+
+    <div class="btn-group">
+        <button id="authBtn" onclick="handleAuth()">1. Kết nối tài khoản Google</button>
+        <button id="syncBtn" onclick="syncToGoogleCalendar()" disabled>2. Đồng bộ thẳng lên Calendar</button>
+    </div>
+
+    <div id="status"></div>
+
+    <script>
+        // CẤU HÌNH: Thay CLIENT_ID của bạn tạo từ Google Cloud Console vào đây
+        const CLIENT_ID = '951373547734-1hque45mo9uk9112qpvmmdkpev2qls6v.apps.googleusercontent.com';
+        const SCOPES = 'https://www.googleapis.com/auth/calendar.events';
+        
+        let tokenClient;
+        let accessToken = null;
+
+        // Khởi tạo thư viện OAuth2 của Google sau khi script tải xong
+        function gsiInit() {
+            if (CLIENT_ID.startsWith('THAY_')) {
+                console.warn("Hãy cấu hình Client ID để tính năng tự động hoạt động!");
+                return;
+            }
+            tokenClient = google.accounts.oauth2.initTokenClient({
+                client_id: CLIENT_ID,
+                scope: SCOPES,
+                callback: (tokenResponse) => {
+                    if (tokenResponse && tokenResponse.access_token) {
+                        accessToken = tokenResponse.access_token;
+                        document.getElementById('authBtn').innerText = "✓ Đã kết nối Google";
+                        document.getElementById('authBtn').style.backgroundColor = "#155724";
+                        document.getElementById('syncBtn').disabled = false;
+                        logStatus("Kết nối Google thành công! Bạn có thể đồng bộ lịch ngay bây giờ.");
+                    }
+                },
+            });
+        }
+
+        function handleAuth() {
+            if (!tokenClient) {
+                alert("Thư viện Google chưa tải xong hoặc bạn chưa cấu hình đúng Client ID.");
+                return;
+            }
+            tokenClient.requestAccessToken({ prompt: 'consent' });
+        }
+
+        async function syncToGoogleCalendar() {
+            const rawText = document.getElementById('rawText').value;
+            if (!rawText.trim()) {
+                alert('Vui lòng dán dữ liệu lịch thi vào ô trống!');
+                return;
+            }
+
+            const examTypeFilter = document.getElementById('examTypeFilter').value;
+            const lines = rawText.split('\n');
+            const events = [];
+
+            // Phân tách chuỗi văn bản tương tự cấu trúc MyBK
+            lines.forEach(line => {
+                const cols = line.split('\t');
+                if (cols.length >= 10 && cols[3].includes('-')) { 
+                    try {
+                        const loaiThi = cols[4].trim(); 
+                        if (examTypeFilter !== 'all' && !loaiThi.toLowerCase().includes(examTypeFilter)) {
+                            return;
+                        }
+
+                        const monHoc = cols[1].trim();
+                        const ngayThi = cols[3].trim(); 
+                        const coSo = cols[5].trim();
+                        const phong = cols[6].trim();
+                        const gioBatDauStr = cols[8].trim().replace('g', ':'); 
+                        const thoiLuongPhut = parseInt(cols[9].trim(), 10);
+
+                        const startDateTime = new Date(`${ngayThi}T${gioBatDauStr}:00+07:00`);
+                        const endDateTime = new Date(startDateTime.getTime() + thoiLuongPhut * 60000);
+
+                        events.push({
+                            summary: `[${loaiThi}] ${monHoc}`,
+                            location: `${coSo} - Phòng: ${phong}`,
+                            description: `Hình thức: ${loaiThi}\nThời gian làm bài: ${thoiLuongPhut} phút.\nTự động đồng bộ từ công cụ BK Exam Calendar.`,
+                            start: { dateTime: startDateTime.toISOString(), timeZone: 'Asia/Ho_Chi_Minh' },
+                            end: { dateTime: endDateTime.toISOString(), timeZone: 'Asia/Ho_Chi_Minh' }
+                        });
+                    } catch (e) {
+                        console.error("Lỗi xử lý dòng dữ liệu này: ", line, e);
+                    }
+                }
+            });
+
+            if (events.length === 0) {
+                alert('Không tìm thấy dữ liệu lịch thi hợp lệ. Hãy kiểm tra lại nội dung dán.');
+                return;
+            }
+
+            // Tiến hành gọi API đẩy sự kiện lên Google Calendar cá nhân
+            const statusBox = document.getElementById('status');
+            statusBox.style.display = 'block';
+            statusBox.innerHTML = `Tìm thấy ${events.length} môn thi. Đang xử lý...\n`;
+
+            let successCount = 0;
+            for (const event of events) {
+                statusBox.innerHTML += `🚀 Đang đẩy môn: ${event.summary} ... `;
+                try {
+                    const response = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${accessToken}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify(event)
+                    });
+
+                    if (response.ok) {
+                        statusBox.innerHTML += `<span style="color: #28a745;">THÀNH CÔNG</span>\n`;
+                        successCount++;
+                    } else {
+                        const errorData = await response.json();
+                        statusBox.innerHTML += `<span style="color: #dc3545;">THẤT BẠI (${errorData.error.message})</span>\n`;
+                    }
+                } catch (err) {
+                    statusBox.innerHTML += `<span style="color: #dc3545;">LỖI MẠNG</span>\n`;
+                }
+                statusBox.scrollTop = statusBox.scrollHeight; // Tự cuộn xuống dưới
+            }
+
+            statusBox.innerHTML += `\n🎉 Hoàn thành! Đã nạp thành công ${successCount}/${events.length} môn thi vào Google Calendar của bạn.`;
+        }
+
+        function logStatus(msg) {
+            const statusBox = document.getElementById('status');
+            statusBox.style.display = 'block';
+            statusBox.innerHTML = msg + '\n';
+        }
+    </script>
+</body>
+</html>
